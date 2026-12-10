@@ -4,7 +4,7 @@ dynamic = ["version"]
 description = "Python client and PyO3 bindings for the FlyRuler protobuf/UDP protocol"
 readme = "README.md"
 authors = [
-    { name = "windlx", email = "1418043337@qq.com" }
+    { name = "windlx" }
 ]
 requires-python = ">=3.12"
 dependencies = []
