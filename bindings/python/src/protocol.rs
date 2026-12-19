@@ -1,5 +1,10 @@
 //! Core data classes for Python bindings, aligned with protobuf schema.
 
+#![expect(
+    clippy::clone_on_copy,
+    reason = "PyO3 0.28 generates Clone::clone for from_py_object, including Copy classes"
+)]
+
 use fly_ruler_proto_core::{pb, Attitude};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;

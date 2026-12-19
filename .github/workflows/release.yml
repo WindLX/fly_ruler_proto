@@ -172,9 +172,15 @@ jobs:
       - name: Install QEMU (for aarch64 cross-compile)
         if: matrix.target == 'aarch64'
         run: sudo apt-get update && sudo apt-get install -y qemu-user
+      - name: Read pinned Rust version
+        id: toolchain
+        shell: bash
+        run: |
+          uv run --no-project --python 3.12 python -c 'import tomllib; print("rust=" + tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])' >> "$GITHUB_OUTPUT"
       - name: Build wheel
         uses: PyO3/maturin-action@v1
         with:
+          rust-toolchain: ${{ steps.toolchain.outputs.rust }}
           target: ${{ matrix.target }}
           manylinux: auto
           args: --release --out dist
@@ -203,9 +209,15 @@ jobs:
       - name: Validate Python lockfile
         run: uv sync --locked --no-dev --no-install-project
         working-directory: bindings/python
+      - name: Read pinned Rust version
+        id: toolchain
+        shell: bash
+        run: |
+          uv run --no-project --python 3.12 python -c 'import tomllib; print("rust=" + tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])' >> "$GITHUB_OUTPUT"
       - name: Build wheel
         uses: PyO3/maturin-action@v1
         with:
+          rust-toolchain: ${{ steps.toolchain.outputs.rust }}
           target: x86_64
           args: --release --out dist
           sccache: "true"
@@ -374,6 +386,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           pattern: core-source
@@ -394,11 +407,17 @@ jobs:
           pattern: msfs-bundle
           path: release-artifacts
           merge-multiple: true
-      - uses: actions/checkout@v4
       - name: Add the install script to the release assets
         run: |
           install -m 0755 scripts/install-msfs.sh release-artifacts/install-msfs.sh
-          ls -l release-artifacts/
+          cd release-artifacts
+          test -s "fly_ruler_proto_core-${GITHUB_REF_NAME#v}.crate"
+          test -s fly-ruler-server-linux-x86_64.tar.gz
+          test -s fly-ruler-msfs-windows-x86_64.zip
+          for platform in '*manylinux*x86_64' '*manylinux*aarch64' 'win_amd64'; do
+            test -n "$(find . -maxdepth 1 -name "fly_ruler_proto_python-${GITHUB_REF_NAME#v}-*-${platform}.whl" -print -quit)"
+          done
+          ls -l
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:

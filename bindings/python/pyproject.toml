@@ -18,7 +18,18 @@ python-packages = ["fly_ruler_proto_python"]
 python-source = "src"
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.rs" }, { file = "Cargo.toml" }, { file = "Cargo.lock" }]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "src/**/*.rs" },
+    { file = "../../rust-toolchain.toml" },
+    { file = "../../Cargo.toml" },
+    { file = "../../Cargo.lock" },
+    { file = "../../core/Cargo.toml" },
+    { file = "../../core/build.rs" },
+    { file = "../../core/src/**/*.rs" },
+    { file = "../../core/proto/fly_ruler.proto" },
+]
 
 [build-system]
 requires = ["maturin>=1.0,<2.0"]

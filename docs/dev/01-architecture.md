@@ -6,7 +6,7 @@ FlyRuler Proto 是一套以 protobuf 为 wire schema 的 UDP 运行时：产出�
 
 ## 分层
 
-架构从外到内分四层，每层只依赖它下面的一层。
+内核由服务端和绑定复用，控制台通过管理接口访问数据。
 
 - `core/` 是数据内核：wire schema 的生成类型、UDP 传输、时间序列存储、回放、游标、内核编排与管理接口都在这里，是所有绑定的公共依赖。
 - `server/` 是独立进程外壳：把 core 装配成 `fly-ruler-server` 二进制，同时监听 UDP 与管理面，自身不新增协议或存储行为。
@@ -15,14 +15,14 @@ FlyRuler Proto 是一套以 protobuf 为 wire schema 的 UDP 运行时：产出�
 
 ## 构件与产物
 
-workspace 有五个成员（`Cargo.toml:2`），版本号在 `Cargo.toml:6` 与 `core/src/lib.rs:34` 两处同为 0.4.0。
+workspace 有五个成员（`Cargo.toml:2`），五个 crate 继承 `Cargo.toml:6` 的版本。执行 `just version` 可对照 `core/src/lib.rs:34` 的协议版本与 Web 包版本。
 
 | 构件 | 产物 | 职责 |
 | --- | --- | --- |
 | `core/` | 库 `fly_ruler_proto_core`（`core/Cargo.toml:2`） | schema 生成类型、传输、存储、回放、游标、内核与管理接口 |
 | `server/` | 二进制 `fly-ruler-server`（`server/Cargo.toml:11`） | 把 core 装配成独立进程，监听 UDP 与管理面 |
 | `bindings/python/` | cdylib `_core`（`bindings/python/Cargo.toml:7`） | PyO3 扩展，暴露协议类型与客户端 |
-| `bindings/godot/` | cdylib `fly_ruler_proto_godot`（`bindings/godot/Cargo.toml:2`） | GDExtension，实验性，仅 Linux x86_64 |
+| `bindings/godot/` | cdylib `fly_ruler_proto_godot`（`bindings/godot/Cargo.toml:2`） | [Godot 4.8 扩展](06-godot-binding.md)，仅 Linux x86_64 |
 | `bindings/msfs/` | 二进制 `fly-ruler-msfs-bridge`（`bindings/msfs/Cargo.toml:8`） | SimConnect 桥，只在 Windows 构建 |
 | `web/` | Vite 单页应用 | 控制台，pnpm 工程，不进入 Rust workspace |
 
@@ -41,19 +41,19 @@ flowchart LR
 
 ## core 的模块分层
 
-| 层 | 位置 | 规模 | 职责 |
-| --- | --- | --- | --- |
-| wire schema | `core/proto/fly_ruler.proto` | 308 行 | 消息、字段编号与枚举的唯一事实源 |
-| 生成类型 | `core/src/pb.rs` | 91 行 | `include!` 构建期生成的 prost 类型 |
-| 传输 | `core/src/transport/` | client 744 行、server 662 行 | UDP 收发、会话表与角色校验 |
-| 存储 | `core/src/store.rs` | 1687 行 | 时间序列追加与分页查询、Parquet 持久化 |
-| 回放 | `core/src/playback.rs` | 512 行 | live 与 replay 共享时间线、速度与步进 |
-| 游标 | `core/src/cursor.rs` | 1151 行 | 服务端快照分片发布与只读订阅客户端 |
-| 内核 | `core/src/kernel.rs` | 314 行 | 把上述各层组装成运行时并管理生命周期 |
-| 管理接口 | `core/src/management/` | routes 1230 行、series 982 行、server 791 行 | HTTP/WS 路由、序列目录、会话与工作区快照 |
-| 配置 | `core/src/config.rs` | 297 行 | `RuntimeConfig` 与 TOML 文件段 |
-| 日志 | `core/src/logging.rs` | 82 行 | tracing 订阅者初始化 |
-| 事件 | `core/src/events.rs` | 7 行 | 保留的自定义事件名 |
+| 层 | 位置 | 职责 |
+| --- | --- | --- |
+| wire schema | `core/proto/fly_ruler.proto` | 消息、字段编号与枚举的唯一事实源 |
+| 生成类型 | `core/src/pb.rs` | `include!` 构建期生成的 prost 类型 |
+| 传输 | `core/src/transport/` | UDP 收发、会话表与角色校验 |
+| 存储 | `core/src/store.rs` | 时间序列追加与分页查询、Parquet 持久化 |
+| 回放 | `core/src/playback.rs` | live 与 replay 共享时间线、速度与步进 |
+| 游标 | `core/src/cursor.rs` | 服务端快照分片发布与只读订阅客户端 |
+| 内核 | `core/src/kernel.rs` | 把上述各层组装成运行时并管理生命周期 |
+| 管理接口 | `core/src/management/` | HTTP/WS 路由、序列目录、会话与工作区快照 |
+| 配置 | `core/src/config.rs` | `RuntimeConfig` 与 TOML 文件段 |
+| 日志 | `core/src/logging.rs` | tracing 订阅者初始化 |
+| 事件 | `core/src/events.rs` | 保留的自定义事件名 |
 
 `core/src/lib.rs:6` 打开 `missing_docs` 警告，`:7` 拒绝 `unsafe_code`，公开面由 `core/src/lib.rs:37-63` 的重导出固定；往下实现这些层时先看 `docs/dev/api.md` 里的模块清单。
 
@@ -72,7 +72,8 @@ flowchart LR
 | 形态 | 进程 | 数据出口 |
 | --- | --- | --- |
 | 独立服务 | `fly-ruler-server` | 管理面 HTTP/WS 给控制台，UDP 游标流给订阅者 |
-| 引擎内嵌 | MSFS 桥、Godot 扩展 | 引擎进程内托管内核，或由 `CursorClient` 订阅远端 |
+| MSFS 桥 | 独立桥接进程 | 托管内核，通过 SimConnect 写入模拟器 |
+| Godot 扩展 | Godot 进程 | 托管内核或通过 `CursorClient` 订阅远端 |
 | 脚本产出 | Python `_core` | 只做生产者，经 UDP 写入远端或本机服务 |
 
 默认端口取 server 层：UDP `127.0.0.1:18002`（`server/src/config.rs:146`），管理面 `127.0.0.1:18003`（`server/src/config.rs:157`），会话根 `sessions` 与前端根 `web/dist`（`server/src/config.rs:158-169`）。
@@ -90,5 +91,5 @@ core 只负责协议、传输、存储、回放与查询；界面回放、渲染
 - [存储与回放](advanced/storage-playback.md)：store 与回放控制器的分工
 - [管理服务与 HTTP/WS 路由](advanced/management-api.md)：管理路由族与推送帧
 - [内核分层与并发](advanced/kernel-concurrency.md)：`KernelRuntime` 的组装与并发边界
-- [Python 绑定](02-python-binding.md)、[控制台前端](03-console-frontend.md)、[MSFS 桥接](04-msfs-binding.md)、[扩展点与验证](05-extending.md)
+- [Python 绑定](02-python-binding.md)、[控制台前端](03-console-frontend.md)、[MSFS 桥接](04-msfs-binding.md)、[Godot 绑定](06-godot-binding.md)、[扩展点与验证](05-extending.md)
 - [接口参考](api.md)：core 模块与绑定的公开名字

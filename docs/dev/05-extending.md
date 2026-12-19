@@ -19,13 +19,13 @@
 
 ## 三、同步各语言绑定
 
-Python 是最完整的一层，同步清单固定为四项：`bindings/python/src/protocol.rs` 的 `pyclass` 与 `From<PyX> for pb::X` 转换、`bindings/python/src/lib.rs` 的 `#[pymodule]` 注册、`bindings/python/src/fly_ruler_proto_python/_core.pyi` 存根、以及需要默认值时 `bindings/python/src/fly_ruler_proto_python/client.py` 的封装与 docstring。
+Python 发送端要同步四处实现：`bindings/python/src/protocol.rs` 的 `pyclass` 与 `From<PyX> for pb::X` 转换、`bindings/python/src/lib.rs` 的 `#[pymodule]` 注册、`bindings/python/src/fly_ruler_proto_python/_core.pyi` 存根、以及需要默认值时 `bindings/python/src/fly_ruler_proto_python/client.py` 的封装与 docstring。
 
-Godot 绑定按机型配置与模型分层：`bindings/godot/src/model.rs` 与 `bindings/godot/src/aircraft_profile.rs` 读字段构造可显示状态，`bindings/godot/src/lib.rs` 是 GDExtension 入口。
+Godot 绑定按机型配置与模型分层：`bindings/godot/src/model.rs` 组装快照，`bindings/godot/src/aircraft_profile.rs` 校验机型配置，`bindings/godot/src/lib.rs:1392` 将飞机状态映射为 Godot 对象。
 
 MSFS 桥要同时改读取映射与写回展开：`frame_from_state()`（`bindings/msfs/src/lib.rs:388`）、`frame_control_values()`（`bindings/msfs/src/lib.rs:576`），离散事件还要过 `GearEventTracker`（`bindings/msfs/src/lib.rs:198`）。
 
-遥测类字段不用改数据类结构，但必须让声明、采集与目录三处一致：`TelemetryField`（`bindings/python/src/protocol.rs:336`）与 `TelemetryStreamSchema`（`bindings/python/src/protocol.rs:384`）负责声明，core 侧写入走 `TelemetryFrame`，目录由 `core/src/management/series.rs` 提供。
+遥测类字段不用改数据类结构，但必须让声明、采集与目录三处一致：`TelemetryField`（`bindings/python/src/protocol.rs:344`）与 `TelemetryStreamSchema`（`bindings/python/src/protocol.rs:392`）负责声明，core 侧写入走 `TelemetryFrame`，目录由 `core/src/management/series.rs` 提供。
 
 ## 四、版本与兼容
 
@@ -45,14 +45,14 @@ MSFS 桥要同时改读取映射与写回展开：`frame_from_state()`（`bindin
 
 ## 六、提交前的门禁
 
-本机默认验证是 `just check` 与 `just test`，它们覆盖 Rust、Python 与前端；涉及 MSFS 或 Godot 时再显式跑 `just msfs check`、`just msfs build`。发布前的完整核对是 `just check-release`，它在本机门禁之外还包括 MSFS 的交叉检查与打包。
+本机 `just check` 和 `just test` 覆盖整个 Rust workspace（包括 Godot 扩展和 MSFS 的平台无关部分）、Python 与 Web。Godot 绑定构建需要 4.8 编辑器，路径由 `GDRUST_GODOT_BIN` 指定。Windows 专用代码另跑 `just msfs check` 和 `just msfs build`，发布前用 `just check-release` 连同打包一起检查（`justfile:18-21`、`justfile:69`、`justfile:102-154`）。
 
 改动跨语言时最容易漏的是文档：公开面变化要同步更新 `docs/dev/` 对应章节与 `docs/dev/api.md` 的对象表，接口参考页由源码 docstring 生成，改完注释需要重新生成。
 
 ## 七、易漏项
 
 - Python 公开面变化时 `_core.pyi` 与 `bindings/python/examples/` 要一起改，示例里的字段名与函数签名不一致不会在 Rust 侧报错。
-- Godot 与 MSFS 的字段读取改动要在各自平台上跑一次 clippy，它们不进默认的 `just check` 路径。
+- CI 的 Rust 检查跳过 Godot（`.github/workflows/ci.yml:29-35`）。修改快照映射后，在 Viz 工程额外执行 `just install-addon`、`just test` 和 `just test-proto-loopback`，详见 [Godot 绑定](06-godot-binding.md)。
 - 管理端点新增后前端要同步 `web/src/types.ts` 与 `web/src/api.ts`，否则接口已通但界面读不到新字段。
 - 协议字段的语义变化要同时更新本手册对应章节与 `docs/dev/api.md` 的对象表，避免文档描述与线格式脱节。
 

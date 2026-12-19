@@ -116,7 +116,10 @@ _check-web:
     cd web && pnpm check
 
 _check-scripts:
-    bash -n scripts/install-msfs.sh scripts/package_msfs_bundle.sh
+    bash -n scripts/install-msfs.sh
+    bash -n scripts/package_msfs_bundle.sh
+    bash -n bindings/godot/scripts/install_addon.sh
+    python3 -m unittest discover -s bindings/godot/tests -q
     python3 -m py_compile scripts/version.py
 
 _test-rust:

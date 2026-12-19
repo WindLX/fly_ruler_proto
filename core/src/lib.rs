@@ -31,7 +31,7 @@ pub mod transport;
 pub(crate) mod utils;
 
 /// Protocol semantic version shared across core and language bindings.
-pub const PROTOCOL_VERSION: &str = "0.4.0";
+pub const PROTOCOL_VERSION: &str = "0.4.1";
 
 // Re-export commonly used types
 pub use attitude::{Attitude, AttitudeError};

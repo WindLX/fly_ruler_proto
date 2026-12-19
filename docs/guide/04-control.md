@@ -70,7 +70,7 @@ with FlyRulerClient("127.0.0.1:18002", "MSFSDemo", initial_state=frame(0.0)) as 
 - `attitude` 用 `Attitude.from_quaternion((w, x, y, z))` 构造，也可以用 `Attitude.from_euler`、`Attitude.from_rotation_matrix` 或 `Attitude.identity()`。
 - `derived` 传 `DerivedState`，纬度、经度、高度是三个必填项，迎角、侧滑角、真空速、马赫数等可以留默认。
 - `control_surfaces` 传 `ControlSurfaceState`，包含左右副翼、升降舵、方向舵、左右襟翼与扰流板，共七个操纵面。
-- `propulsors` 是 `PropulsorState` 列表，每台至少要有 `propulsor_id` 和 `kind`，油门、转速、桨距、推力、扭矩按需填。
+- `propulsors` 是 `PropulsorState` 列表，每台必须有 `propulsor_id`，`kind` 默认是 0（未指定），油门、转速、桨距、推力、扭矩按需填（`bindings/python/src/protocol.rs:447`）。要在 MSFS 中控制油门，还要给出 1 至 4 的 `index` 和有效的 `throttle_ratio`（`bindings/msfs/src/lib.rs:545-558`）。
 
 字段类型与默认值以 `bindings/python/src/fly_ruler_proto_python/_core.pyi` 为准，那是绑定公开面的权威清单。
 

@@ -16,8 +16,14 @@ ADDON_DIR="$PROJECT_DIR/addons/fly_ruler_proto"
 LIB_BASENAME="libfly_ruler_proto_godot.so"
 
 pushd "$ROOT_DIR" >/dev/null
+VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$ROOT_DIR/Cargo.toml" | head -1)"
+PROTOCOL_VERSION="$(sed -n 's/^pub const PROTOCOL_VERSION: \&str = "\([^"]*\)";/\1/p' "$ROOT_DIR/core/src/lib.rs")"
+if [[ -z "$VERSION" || "$VERSION" != "$PROTOCOL_VERSION" ]]; then
+  echo "Godot package and protocol versions differ; run just _check-version" >&2
+  exit 1
+fi
 pnpm --dir web build
-export GODOT4_BIN="${GODOT4_BIN:-/usr/bin/godot-mono}"
+export GDRUST_GODOT_BIN="${GDRUST_GODOT_BIN:-/usr/bin/godot-mono}"
 if [[ "$PROFILE" == "release" ]]; then
   cargo build -p fly_ruler_proto_godot --release
   LIB_SRC="$ROOT_DIR/target/release/$LIB_BASENAME"
@@ -42,9 +48,8 @@ cp "$ROOT_DIR/bindings/godot/templates/fly_ruler_runtime_example.gd" "$ADDON_DIR
 cp "$ROOT_DIR/bindings/godot/README.md" "$ADDON_DIR/README.md"
 cp -R "$ROOT_DIR/web/dist/." "$ADDON_DIR/web/"
 
-VERSION="$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$ROOT_DIR/Cargo.toml" | head -1)"
 cat > "$ADDON_DIR/manifest.json" <<EOF
-{"plugin":"fly_ruler_proto_godot","version":"$VERSION","protocol_version":"$VERSION","platform":"linux.x86_64","profile":"$PROFILE"}
+{"plugin":"fly_ruler_proto_godot","version":"$VERSION","protocol_version":"$PROTOCOL_VERSION","platform":"linux.x86_64","profile":"$PROFILE"}
 EOF
 
 echo "Installed fly_ruler_proto_godot $VERSION ($PROFILE) to $ADDON_DIR"

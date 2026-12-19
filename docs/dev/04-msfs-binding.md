@@ -1,12 +1,12 @@
 # MSFS 桥接实现
 
-`bindings/msfs` 是 Windows 侧的 SimConnect 桥：它把 SimConnect 读到的飞行状态写进时间序列存储，再把存储里的状态按渲染周期写回模拟器。理解它的关键有三点：帧模型是纯数据、SimConnect 调用被编译门隔离、平滑逻辑与平台无关因而可以在 Linux 上测试。
+`bindings/msfs` 在桥接进程内启动 UDP 服务端，接收外部仿真程序上报的状态。桥按实时或回放游标从内核取样，通过 SimConnect 写入 MSFS 2024 的用户机和可选 AI 机（`bindings/msfs/src/bridge.rs:29-46`、`bindings/msfs/src/bridge.rs:94-140`）。
 
 ## 模块划分与编译门
 
 二进制入口是 `fly-ruler-msfs-bridge`（`bindings/msfs/Cargo.toml:8`）。`lib.rs` 承载全部与平台无关的逻辑，只有 `simconnect` 模块带 `#[cfg(windows)]`（`bindings/msfs/src/lib.rs:9-11`）；`main.rs` 同样分两个入口，Windows 下走桥接主循环，其他平台走提示路径（`bindings/msfs/src/main.rs:3-26`）。
 
-因此非 Windows 机器上 `cargo test -p fly_ruler_proto_msfs` 依然能跑：帧映射、平滑、配置解析都在 lib 里。
+非 Windows 机器上运行 `cargo test -p fly_ruler_proto_msfs` 可测试库内的帧映射和平滑，以及二进制侧的配置解析。实际连接、选机和渲染循环只在 Windows 目标编入（`bindings/msfs/src/main.rs:1-8`）。
 
 ## 帧模型
 
@@ -20,7 +20,7 @@
 
 ## 状态到帧的映射
 
-`frame_from_state(&pb::AircraftState) -> Result<MsfsFrame, FrameError>`（`bindings/msfs/src/lib.rs:388`）是唯一入口：它把协议状态转成帧，无法表达的机型差异会以 `FrameError` 返回而不是猜测。可选字段缺失不会直接失败，`optional_field_warnings()`（`bindings/msfs/src/lib.rs:420`）会列出哪些字段被跳过，便于在日志里定位"飞机看起来正常但某个通道不动"的问题。
+`frame_from_state()` 要求同时提供 `derived` 和 `attitude`。位置取自 `derived.lat/lon/altitude`（度、度、米），不能用局部 NED 位置替代。桥校验坐标范围，将俯仰与滚转取反，真航向归入 [0, 2π)（`bindings/msfs/src/lib.rs:388-416`）。推进器按 `index` 1 至 4 写油门，重复槽位以后一个有效值为准，无槽位不写入（`bindings/msfs/src/lib.rs:545-558`）。
 
 反向展开由 `frame_control_values()`（`bindings/msfs/src/lib.rs:576`）完成，它把一帧摊平成一串 `(Surface, f64)`，交给 SimConnect 逐通道写入。
 
@@ -31,10 +31,10 @@
 网络侧到达的状态与模拟器渲染周期不同步，中间层由 `smoothing.rs` 承担：
 
 - `LiveFrameBuffer`（`bindings/msfs/src/smoothing.rs:151`）按渲染周期取帧，`LiveSmoothingConfig`（`bindings/msfs/src/smoothing.rs:60`）决定缓冲深度与超时。
-- `SmoothingMode`（`bindings/msfs/src/smoothing.rs:10`）选择插值方式，`FrameSource`（`bindings/msfs/src/smoothing.rs:101`）区分实时帧与回放帧。
-- `PushResult`（`bindings/msfs/src/smoothing.rs:88`）表达一次推入是否被节流或丢弃，`SmoothingStats`（`bindings/msfs/src/smoothing.rs:125`）累积统计用于排障。
+- `SmoothingMode`（`bindings/msfs/src/smoothing.rs:10`）选择插值方式，`FrameSource`（`bindings/msfs/src/smoothing.rs:101`）区分最新样本、插值、外推与保持。
+- `PushResult`（`bindings/msfs/src/smoothing.rs:88`）区分追加、同时间戳替换、非法时间戳与乱序丢弃，`SmoothingStats`（`bindings/msfs/src/smoothing.rs:125`）累积统计用于排障。
 
-`BridgeSession<S>`（`bindings/msfs/src/lib.rs:315`）把传输客户端、缓冲与写回串成会话，是主循环实际驱动的对象。
+每架飞机对应一个 `AircraftRuntime`，由 `process()` 选取样本并驱动写回（`bindings/msfs/src/aircraft.rs:89`、`bindings/msfs/src/aircraft.rs:131`、`bindings/msfs/src/aircraft.rs:267`）。
 
 ## SimConnect 层
 
@@ -44,7 +44,7 @@
 
 命令行参数由 `Args`（`bindings/msfs/src/config.rs:16`）定义，`load()`（`bindings/msfs/src/config.rs:127`）负责合并命令行、TOML 文件与默认值。
 
-`BridgeConfig`（`bindings/msfs/src/config.rs:111`）的关键项：UDP 监听地址 `listen`、机型过滤 `aircraft_id`、模拟步长 `tick_hz` 与渲染步长 `render_hz`、失联阈值 `stale_timeout_ms`、AI 飞机开关与上限（`enable_ai_aircraft`、`ai_aircraft_title`、`max_ai_aircraft`）、平滑配置 `smoothing`、内嵌管理接口 `management_enabled` 与 `http_listen`。
+`BridgeConfig`（`bindings/msfs/src/config.rs:111`）的关键项：UDP 监听地址 `listen`、飞机 ID 过滤 `aircraft_id`、渲染频率 `render_hz`（Hz，省略时取 `tick_hz`，见 `bindings/msfs/src/config.rs:155-156`）、失联阈值 `stale_timeout_ms`、AI 飞机开关与上限（`enable_ai_aircraft`、`ai_aircraft_title`、`max_ai_aircraft`）、平滑配置 `smoothing`、内嵌管理接口 `management_enabled` 与 `http_listen`。
 
 ## 交叉编译与打包
 
@@ -58,7 +58,7 @@
 
 ## 扩展点
 
-新增一个写回通道需要四处对齐：`pb` 字段（`core/proto/fly_ruler.proto`）、`frame_from_state()` 的读取映射（`bindings/msfs/src/lib.rs:388`）、`frame_control_values()` 的展开（`bindings/msfs/src/lib.rs:576`）或 `GearEventTracker` 的事件边沿（`bindings/msfs/src/lib.rs:198`），以及 `BridgeConfig` 里是否需要新开关。只改前三处通常会导致接口能通、模拟器无反应。
+新增写回通道时，先从 `core/proto/fly_ruler.proto` 确认字段和单位，更新 `frame_from_state()` 的映射（`bindings/msfs/src/lib.rs:388`）。连续操纵面由 `frame_control_values()` 展开，起落架事件由 `GearEventTracker` 跟踪。最后检查 `ObjectSession::apply()` 与 SimConnect 写入函数，确保选中的用户机或 AI 机收到对应通道（`bindings/msfs/src/aircraft.rs:39-68`、`bindings/msfs/src/simconnect.rs:544-638`）。
 
 配套的可运行示例是 `bindings/python/examples/02_control_msfs.py` 与 `bindings/python/examples/06_ai_fleet_msfs.py`，清单与运行方式见 `bindings/python/examples/README.md`。
 

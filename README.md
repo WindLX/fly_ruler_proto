@@ -10,7 +10,7 @@ Protobuf/UDP protocol and data kernel for FlyRuler flight simulations.
 - 把每架飞机的状态写入按时间分片的时间序列，提供目录、查询、分页与游标订阅。
 - 用 HTTP/WebSocket 管理接口提供图表数据、回放控制、工作区读写与运行配置注入。
 - 附带一个 Vue 3 控制台，可直接浏览实时曲线、选择字段、切换回放速度。
-- 提供 Python、Godot 与 MSFS 绑定：Python 面向脚本与自动化，MSFS 把状态桥接进模拟器并支持 AI 机队。
+- 提供 Python、Godot 与 MSFS 绑定：Python 发送状态、事件和遥测，Godot 托管服务或只读订阅远端快照，MSFS 把状态桥接进模拟器并支持 AI 机队。
 
 本仓库不包含飞行动力学模型：模型通过协议把状态发进来，或者由消费者把状态映射到模拟器。
 
@@ -19,7 +19,7 @@ Protobuf/UDP protocol and data kernel for FlyRuler flight simulations.
 - `core/` —— Rust crate `fly_ruler_proto_core`，含 wire schema、UDP 传输、时间序列存储、回放与管理 API。
 - `server/` —— 服务进程 `fly-ruler-server`，同时提供 UDP 接入与 HTTP/WebSocket 管理接口。
 - `bindings/python/` —— PyO3 绑定与 Python 高层客户端。
-- `bindings/godot/` —— Godot 4 GDExtension，当前仅 Linux x86_64，接口仍在演进。
+- `bindings/godot/` —— [Godot 4.8 GDExtension](docs/dev/06-godot-binding.md)，当前仅 Linux x86_64。
 - `bindings/msfs/` —— MSFS 2024 SimConnect 桥接，面向 Windows 与 Proton。
 - `web/` —— Vue 3 控制台前端，构建产物由服务进程托管。
 
@@ -64,11 +64,14 @@ cd packages/fly_ruler_proto
 just setup
 ```
 
+在 Godot 4.8 项目中接收数据，运行 `bindings/godot/scripts/install_addon.sh /path/to/project`。使用 FlyRuler Viz 时，在 Viz 目录执行 `just install-addon` 即可。若已有独立服务端或 MSFS 桥，选择 Godot 的 `client` 角色，关闭本地管理接口并填写已有服务的 UDP 地址。
+
 ## 快速开始
 
 先启动服务，默认监听 UDP `127.0.0.1:18002` 与管理接口 `127.0.0.1:18003`，配置文件缺省的路径是运行目录下的 `fly-ruler-server.toml`：
 
 ```bash
+pnpm --dir web build
 just dev server
 ```
 
@@ -82,7 +85,7 @@ with FlyRulerClient("127.0.0.1:18002", "F-16") as aircraft:
     aircraft.create_event("flyruler.control.gear_down")
 ```
 
-浏览器打开 `http://127.0.0.1:18003` 就是控制台，可以看到刚注册的飞机与它的状态曲线。`close()` 幂等，`with` 退出后继续调用方法会得到 `ConnectionError`。
+浏览器打开 `http://127.0.0.1:18003` 就是控制台，可以看到刚注册的飞机与它的状态曲线。`close()` 幂等，`with` 退出后继续发送状态会得到 `ConnectionError`。
 
 ## 示例
 

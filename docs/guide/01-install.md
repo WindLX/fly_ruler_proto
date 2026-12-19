@@ -1,16 +1,17 @@
 # 安装与准备
 
-本手册面向使用 FlyRuler 协议栈的人：用 Python 客户端把飞机状态推出去，让服务端接收、存储、展示，并驱动 Microsoft Flight Simulator 2024 里的飞机。日常使用中最重要的是 MSFS 桥自带的服务端，它既把状态写进模拟器，又在同一个端口上托管 web console。Rust 内核、wire schema 与各绑定的内部实现属于维护者话题，只放在开发手册里，例如 `docs/dev/01-architecture.md` 与 `docs/dev/advanced/wire-schema.md`。
+Python 客户端把仿真状态发到一个 UDP 服务端。只看曲线可用独立服务端；要驱动 Microsoft Flight Simulator 2024，直接启动 MSFS 桥；要在 FlyRuler Viz 中显示机模，可以由 Godot 托管服务，也可以订阅已有服务。三条路径使用同一份协议。
 
-## 三件套
+## 组件与职责
 
 | 组件 | 名字 | 职责 |
 | --- | --- | --- |
 | 客户端库 | `fly_ruler_proto_python` | Python 侧的 `FlyRulerClient`，把你构造的飞机状态打包成 UDP 报文推出去，用法见 `04-control.md` |
 | 服务端 / 桥 | `fly-ruler-server`、`fly-ruler-msfs-bridge` | 接收状态、写入时间序列、提供 HTTP 与 WebSocket 管理接口；桥额外把状态写进 MSFS 2024 |
+| Godot 扩展 | `fly_ruler_proto_godot` | 在 Linux x86_64 的 Godot 4.8 工程中接收快照，安装与角色选择见 `docs/dev/06-godot-binding.md` |
 | 控制台 | `web/dist` | 随服务端同源托管的 Vue 前端，浏览器打开管理端口即可使用 |
 
-桥与服务端共用同一个数据内核和管理服务，二者的 HTTP 接口都监听 `127.0.0.1:18003`（`bindings/msfs/src/bridge.rs:38-45`）。
+桥与独立服务端都可托管控制台。默认管理地址为 `127.0.0.1:18003`，使用配置文件时以其中的监听地址为准。注意 MSFS 的示例配置监听 `0.0.0.0:18003`，与安装脚本生成的回环地址不同（`bindings/msfs/fly-ruler-msfs.example.toml:21-23`）。
 
 ## 用桥还是用独立服务端
 
@@ -62,7 +63,7 @@ curl -fsSL https://raw.githubusercontent.com/WindLX/fly_ruler_proto/main/scripts
 
 | 选项 | 作用 |
 | --- | --- |
-| `--version v0.4.0` | 装指定版本，默认取最新 Release |
+| `--version vX.Y.Z` | 装指定版本，默认取最新 Release |
 | `--source DIR` | 从本地源码目录安装，不下载压缩包：`DIR` 是含 `scripts/package_msfs_bundle.sh` 的 fly_ruler_proto 仓库 |
 | `--no-build` | 配合 `--source`：只用已经打包好的 `<DIR>/dist/fly-ruler-msfs`，缺失即报错 |
 | `--with-service` | 额外写 `~/.config/systemd/user/fly-ruler-msfs.service`，只写文件，不 enable、不启动 |
@@ -71,7 +72,7 @@ curl -fsSL https://raw.githubusercontent.com/WindLX/fly_ruler_proto/main/scripts
 | `--skip-checks` | 跳过 protontricks、MSFS 目录、端口占用等环境检查 |
 | `--strict` | 把上面那些警告当成错误 |
 
-从本地源码树安装用 `--source`，它和 `--version` 互斥（`scripts/install-msfs.sh:171-176`）：脚本认为自己拿到的是 fly_ruler_proto 仓库，读仓库根 `Cargo.toml` 的版本，把安装版本标签写成 `local-0.4.0` 这种带 `local-` 前缀的形式（`scripts/install-msfs.sh:420-428`、`scripts/install-msfs.sh:458-467`）。`<DIR>/dist/fly-ruler-msfs` 完整时直接使用，否则执行 `just msfs package` 现场打包；加 `--no-build` 就只提示先打包再退出（`scripts/install-msfs.sh:440-456`）。源码模式只要求 `sha256sum`，不访问网络；`--uninstall` 与来源无关，带了 `--source` 只打印一行提示后忽略。
+从本地源码树安装用 `--source`，它和 `--version` 互斥（`scripts/install-msfs.sh:171-176`）：脚本认为自己拿到的是 fly_ruler_proto 仓库，读仓库根 `Cargo.toml` 的版本，把安装版本标签写成 `local-X.Y.Z` 这种带 `local-` 前缀的形式（`scripts/install-msfs.sh:420-428`、`scripts/install-msfs.sh:458-467`）。`<DIR>/dist/fly-ruler-msfs` 完整时直接使用，否则执行 `just msfs package` 现场打包；加 `--no-build` 就只提示先打包再退出（`scripts/install-msfs.sh:440-456`）。源码模式只要求 `sha256sum`，不访问网络；`--uninstall` 与来源无关，带了 `--source` 只打印一行提示后忽略。
 
 装完运行 `fly-ruler-msfs`，它会把桥送进 MSFS 的 Proton 前缀；`~/.local/bin` 不在 `PATH` 里时脚本会提示怎么加。桥不是常驻服务：先启动 MSFS 2024 并进入 Free Flight，再运行这条命令，收工按 Ctrl-C。想临时放进后台就用 `systemctl --user start fly-ruler-msfs`，它写的 unit 是按需启动的，没有 `[Install]` 段，`systemctl --user enable` 会直接失败。
 
@@ -81,15 +82,17 @@ curl -fsSL https://raw.githubusercontent.com/WindLX/fly_ruler_proto/main/scripts
 
 Windows 上不用安装脚本：到 GitHub Release 页面取 `fly-ruler-msfs-windows-x86_64.zip`，解压后直接运行 `fly-ruler-msfs-bridge.exe`，SimConnect 由本机的 MSFS 2024 提供。不接模拟器时另取 `fly-ruler-server-linux-x86_64.tar.gz`，解压后在 `fly-ruler-server/` 目录里执行 `./fly-ruler-server`；两个压缩包都自带 `web/dist/` 控制台资源和示例 TOML 配置。
 
-客户端与桥（或独立服务端）的 `PROTOCOL_VERSION` 必须严格相等，否则握手会被拒绝：服务端在握手分支里比较版本，不一致时回 `ProtocolVersionMismatch` 错误码与文本 `protocol version mismatch`（`core/src/transport/server.rs:445-467`）。当前值在本仓中是 `0.4.0`（`core/src/lib.rs:34`、`Cargo.toml:6`）。因此 Python 包与桥/服务端压缩包要从同一个 Release tag 取；跨版本混用一定连不上。
+客户端与桥（或独立服务端）的 `PROTOCOL_VERSION` 必须严格相等，否则握手会被拒绝：服务端在握手分支里比较版本，不一致时回 `ProtocolVersionMismatch` 错误码与文本 `protocol version mismatch`（`core/src/transport/server.rs:445-467`）。用 `just version` 查看源码树的版本（`core/src/lib.rs:34`、`Cargo.toml:6`）。因此 Python 包与桥/服务端压缩包要从同一个 Release tag 取；跨版本混用一定连不上。
 
 ## 路线二：从源码构建
+
+完整 Rust workspace 包含 Godot 扩展，构建时需要 Godot 4.8 编辑器。若编辑器不在 `/usr/bin/godot-mono`，先设置 `GDRUST_GODOT_BIN` 指向可执行文件（`justfile:5-6`）。只运行独立服务端时可直接执行 `just dev server`，无须构建 Godot 扩展。
 
 在 `packages/fly_ruler_proto` 目录内依次执行：
 
 1. `just setup` 安装 Python 与 Web 依赖（`justfile:12`）。
 2. `just build` 构建 Rust workspace 与控制台产物（`justfile:24`）。
-3. `cd bindings/python && uv sync --all-groups && uv run maturin develop` 装好本地 Python 绑定（等价于 `justfile:82-83` 与 `justfile:139-140`）。
+3. `cd bindings/python && uv sync --all-groups && uv run maturin develop` 装好本地 Python 绑定（等价于 `justfile:86-87` 与 `justfile:137-138`）。
 
 如果要自己交叉编译桥，Linux 上还需要准备这些前置条件：
 
@@ -98,9 +101,9 @@ Windows 上不用安装脚本：到 GitHub Release 页面取 `fly-ruler-msfs-win
 - 系统里有 `llvm-lib`，发行版常把它装在带版本号的名字下，需要自己建一个不带版本号的入口，例如 `sudo ln -sf /usr/bin/llvm-lib-18 /usr/local/bin/llvm-lib`；
 - `uv tool install protontricks`，用来在 Proton 里启动 exe。
 
-构建脚本还需要 MSFS 2024 SimConnect SDK：它优先把环境变量 `MSFS2024_SDK` 当作 SDK 根，没有设置时回落到 `<manifest>/../../.msfs2024-sdk/MSFS 2024 SDK`（`bindings/msfs/build.rs:5-14`），其中 `manifest` 是 `bindings/msfs`，所以回落路径正好是本仓根下的 `.msfs2024-sdk/MSFS 2024 SDK`。SDK 里必须有 `SimConnect SDK/include/SimConnect.h`、`SimConnect SDK/lib/SimConnect.lib` 和 `SimConnect SDK/lib/SimConnect.dll`，缺任何一个构建脚本都会报 `missing MSFS 2024 SDK file: ... (set MSFS2024_SDK to the SDK root)`（`bindings/msfs/build.rs:33-39`）。准备好之后 `just msfs build` 会用 `cargo xwin` 交叉编译到 `x86_64-pc-windows-msvc`（`justfile:148-149`）。
+构建脚本还需要 MSFS 2024 SimConnect SDK：它优先把环境变量 `MSFS2024_SDK` 当作 SDK 根，没有设置时回落到 `<manifest>/../../.msfs2024-sdk/MSFS 2024 SDK`（`bindings/msfs/build.rs:5-14`），其中 `manifest` 是 `bindings/msfs`，所以回落路径正好是本仓根下的 `.msfs2024-sdk/MSFS 2024 SDK`。SDK 里必须有 `SimConnect SDK/include/SimConnect.h`、`SimConnect SDK/lib/SimConnect.lib` 和 `SimConnect SDK/lib/SimConnect.dll`，缺任何一个构建脚本都会报 `missing MSFS 2024 SDK file: ... (set MSFS2024_SDK to the SDK root)`（`bindings/msfs/build.rs:33-39`）。准备好之后 `just msfs build` 会用 `cargo xwin` 交叉编译到 `x86_64-pc-windows-msvc`（`justfile:147-148`）。
 
-源码构建完成后不必先打包就能跑：`just dev server` 直接运行独立服务端（`justfile:31-32`），适合不接模拟器时调协议；`just dev all` 会同时起服务端与 Vite 开发服务器（`justfile:37-42`）。桥则走 `just msfs run`，它假定你已经用 `just msfs build` 生成了 debug 产物，并且用仓库里的 `bindings/msfs/fly-ruler-msfs.dev.toml` 作为配置（`justfile:158-159`）；想换成自己的配置就设 `FR_MSFS_CONFIG` 指向那个文件。
+源码构建完成后不必先打包就能跑：`just dev server` 直接运行独立服务端（`justfile:31-32`），适合不接模拟器时调协议；`just dev all` 会同时起服务端与 Vite 开发服务器（`justfile:37-42`）。桥则走 `just msfs run`，它假定你已经用 `just msfs build` 生成了 debug 产物，并且用仓库里的 `bindings/msfs/fly-ruler-msfs.dev.toml` 作为配置（`justfile:157-158`）；想换成自己的配置就设 `FR_MSFS_CONFIG` 指向那个文件。
 
 ## 确认两端版本一致
 
@@ -108,8 +111,9 @@ Windows 上不用安装脚本：到 GitHub Release 页面取 `fly-ruler-msfs-win
 
 - Python 客户端：`cd bindings/python && uv run fly_ruler_proto_python`，第一行是 `fly_ruler_proto_python 协议版本：...`（`bindings/python/src/fly_ruler_proto_python/__init__.py:60-67`）。也可以写 `python -c "import fly_ruler_proto_python as f; print(f.PROTOCOL_VERSION)"`。
 - 桥或独立服务端：启动之后请求 `curl -s http://127.0.0.1:18003/api/v1/health`，返回 `{"status":"ok","protocol_version":"...","api_version":"v1"}`（`core/src/management/routes.rs:75-80`）。
+- Godot：查看工程中 `addons/fly_ruler_proto/manifest.json` 的 `protocol_version`。更换 Proto 或 Godot 后重新安装扩展，详见 `docs/dev/06-godot-binding.md`。
 
-两处输出必须完全一样。如果只改了其中一处版本号，`just check` 里的 `_check-version` 会抓住 `Cargo.toml`、`core/src/lib.rs` 与 `web/package.json` 三处不一致并报错（`justfile:98-112`）。
+比较各端的协议版本字符串，不要拿管理接口的 `api_version` 或 Godot 引擎版本比较。如果只改了其中一处版本号，`just check` 里的 `_check-version` 会抓住 `Cargo.toml`、`core/src/lib.rs` 与 `web/package.json` 三处不一致并报错（`justfile:102-113`）。
 
 ## 相关页面
 

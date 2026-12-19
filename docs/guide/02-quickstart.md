@@ -30,7 +30,7 @@
 fly-ruler-msfs
 ```
 
-它读取 `~/.config/fly-ruler-msfs/fly-ruler-msfs.toml`，在 MSFS 2024 的 Proton 前缀里启动桥，安装步骤见 `01-install.md`。从源码跑等价于 `just msfs run`，它用仓库里的 `bindings/msfs/fly-ruler-msfs.dev.toml` 指向 debug 构建产物（`justfile:158-159`）。Windows 上直接运行发布包里的 `fly-ruler-msfs-bridge.exe`，它会自己去找本机的 MSFS。
+它读取 `~/.config/fly-ruler-msfs/fly-ruler-msfs.toml`，在 MSFS 2024 的 Proton 前缀里启动桥，安装步骤见 `01-install.md`。从源码跑等价于 `just msfs run`，它用仓库里的 `bindings/msfs/fly-ruler-msfs.dev.toml` 指向 debug 构建产物（`justfile:157-158`）。Windows 上直接运行发布包里的 `fly-ruler-msfs-bridge.exe`，它会自己去找本机的 MSFS。
 
 桥不是常驻服务，跑在前台，收工按 Ctrl-C；因为没有安装脚本而想手工进前缀时，也可以自己执行 `protontricks-launch --appid 2537590 ./fly-ruler-msfs-bridge.exe`。
 
@@ -58,7 +58,7 @@ uv run python examples/02_control_msfs.py
 
 这个示例以 60 Hz 推送，飞机绕 `--latitude 31.1434`、`--longitude 121.8052` 上方半径 500 m 的圆飞行，默认高度 1200 m、地速 70 m/s；每一帧都带派生空气数据、七个操纵面和两台发动机，并且每 8 秒用 `flyruler.control.gear_up` / `flyruler.control.gear_down` 事件切换一次起落架（`bindings/python/examples/02_control_msfs.py:52-108`，参数默认值见 `:111-132`）。
 
-也可以直接 `just msfs example`，它跑的就是上面这条命令（`justfile:161-162`）。
+也可以直接 `just msfs example`，它跑的就是上面这条命令（`justfile:160-161`）。
 
 ## 4 打开控制台
 
