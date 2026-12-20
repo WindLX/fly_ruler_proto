@@ -64,6 +64,8 @@ config.management_enabled = false
 
 | 快照属性 | 含义 | 接入注意 |
 | --- | --- | --- |
+| `telemetry` | 自定义字段字典数组 | 按 stream 和 field 配对；缺少 value 不代表零 |
+| `position_ned_f64` | 北、东、下，米，`PackedFloat64Array` | 大范围飞行先按分量减去局部原点，再构造 `Vector3`（`bindings/godot/src/lib.rs:535-538`） |
 | `position_ned_m` | 北、东、下，米 | 以 Godot 的 −Z 为北时，世界坐标为 (东, −下, −北) |
 | `velocity_frd_mps` | 前、右、下，米/秒 | 计算地速前先按姿态旋转到导航系 |
 | `attitude_wxyz` | 机体系到 NED 的姿态 | wire 按 w、x、y、z，扩展已按 x、y、z、w 构造 Godot Quaternion，不再重排 |
@@ -71,6 +73,12 @@ config.management_enabled = false
 | `propulsors` | 推进器字典数组 | 按标识或显式索引关联动画，不以数组位置代替发动机编号 |
 
 字段转换见 `bindings/godot/src/lib.rs:1392-1514`。模型选择、坐标基变换、渲染插值、相机和 HUD 留在消费端。MSFS 另需地理位置，见 [MSFS 绑定](04-msfs-binding.md)。
+
+## 自定义遥测
+
+内嵌 server 从各流取不晚于当前游标的最近样本，不做插值。查找窗口取 2 秒与各流三个标称周期中的最大值；窗口内无样本时仍返回字段定义。只读 client 的 CursorAircraftSnapshot 不携带遥测，因此数组为空（`bindings/godot/src/model.rs:184-195,339-385`）。
+
+每个字段包含 stream、name、field、label、group、unit、description、type 和 rate。样本存在时另有 timestamp 和 age（秒），value 按声明返回 float、int 或 bool；非有限浮点数省略 value。先检查字典的 has("value")。FlyRulerToml.parse_document(text) 只解析文本，成功返回 Dictionary，失败返回错误字符串；配置语义由消费端定义（`bindings/godot/src/telemetry.rs:5-75`）。
 
 ## 回放与会话
 

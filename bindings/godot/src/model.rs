@@ -182,6 +182,7 @@ pub fn frame_from_cursor(
                 .as_ref()
                 .map_or_else(String::new, uuid_hex);
             Some(AircraftSnapshotData {
+                telemetry: Vec::new(),
                 gear_down: gear_states.get(&aircraft_id).copied().flatten(),
                 aircraft_id,
                 name: value.name,
@@ -276,7 +277,15 @@ fn validate_endpoint(value: &str, loopback_only: bool, name: &str) -> Result<(),
 }
 
 #[derive(Debug, Clone)]
+pub struct StreamSample {
+    pub schema: pb::TelemetryStreamSchema,
+    pub latest: Option<fly_ruler_proto_core::TimestampedTelemetryFrame>,
+    pub cursor: f64,
+}
+
+#[derive(Debug, Clone)]
 pub struct AircraftSnapshotData {
+    pub telemetry: Vec<StreamSample>,
     pub aircraft_id: String,
     pub name: String,
     pub toml_config: String,
@@ -330,7 +339,49 @@ pub fn build_frame(
             .cursor_secs
             .unwrap_or(resolved.sample.timestamp_secs);
         let gear_down = latest_gear_state(store, &aircraft_id, cursor_secs);
+        let mut telemetry: Vec<_> = config
+            .into_iter()
+            .flat_map(|c| &c.telemetry_schemas)
+            .map(|schema| StreamSample {
+                schema: schema.clone(),
+                latest: None,
+                cursor: cursor_secs,
+            })
+            .collect();
+        if !telemetry.is_empty() {
+            // No future values on seek. Limit lookback even for a silent stream.
+            let window = telemetry
+                .iter()
+                .map(|s| {
+                    s.schema
+                        .nominal_rate_hz
+                        .filter(|v| *v > 0.)
+                        .map_or(2., |hz| (3. / hz).max(0.5))
+                })
+                .fold(2., f64::max);
+            store.visit_telemetry_range(
+                &aircraft_id,
+                cursor_secs - window,
+                cursor_secs,
+                |frames| {
+                    let mut missing = telemetry.len();
+                    for f in frames.iter().rev() {
+                        if let Some(stream) = telemetry
+                            .iter_mut()
+                            .find(|s| s.latest.is_none() && s.schema.stream_id == f.frame.stream_id)
+                        {
+                            stream.latest = Some(f.clone());
+                            missing -= 1;
+                            if missing == 0 {
+                                break;
+                            }
+                        }
+                    }
+                },
+            );
+        }
         aircraft.push(AircraftSnapshotData {
+            telemetry,
             aircraft_id,
             name: config.map_or_else(String::new, |value| value.name.clone()),
             toml_config: config.map_or_else(String::new, |value| value.toml_config.clone()),
@@ -365,8 +416,8 @@ fn latest_gear_state(store: &TimeSeriesStore, aircraft_id: &str, cursor_secs: f6
             Event::Custom(name) if name == fly_ruler_proto_core::events::GEAR_DOWN => {
                 return Some(true);
             }
-            Event::Spawn(_) => return None,
-            Event::Despawn(_) | Event::Custom(_) => {}
+            Event::Spawn(_) | Event::Despawn(_) => return None,
+            Event::Custom(_) => {}
         }
     }
     None
@@ -494,6 +545,77 @@ mod tests {
         assert!(build_frame(&store, &playback, &at_three, 0.5)
             .aircraft
             .is_empty());
+    }
+
+    #[test]
+    fn telemetry_respects_cursor_window_and_preserves_silent_fields() {
+        let store = Arc::new(TimeSeriesStore::new());
+        let id = "33".repeat(16);
+        let schema = |name: &str| pb::TelemetryStreamSchema {
+            stream_id: name.into(),
+            fields: vec![pb::TelemetryField {
+                field_id: "rpm".into(),
+                value_type: pb::TelemetryValueType::I64 as i32,
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        store.append_event(
+            id.clone(),
+            0.,
+            Event::Spawn(Box::new(pb::AircraftSpawnInfo {
+                telemetry_schemas: vec![schema("left"), schema("right")],
+                ..Default::default()
+            })),
+        );
+        let state = pb::AircraftState {
+            position: Some(pb::Vector3 {
+                x: 40000.0001,
+                ..Default::default()
+            }),
+            attitude: Some(pb::Quaternion {
+                w: 1.,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        store.append_state(id.clone(), 0., state.clone());
+        store.append_state(id.clone(), 6., state);
+        for sequence in [1, 3] {
+            store
+                .append_telemetry(
+                    id.clone(),
+                    sequence as f64,
+                    pb::TelemetryFrame {
+                        stream_id: "left".into(),
+                        sequence,
+                        values: vec![pb::TelemetryValue {
+                            kind: Some(pb::telemetry_value::Kind::I64Value(500)),
+                        }],
+                    },
+                )
+                .unwrap();
+        }
+        let playback = PlaybackController::new(Arc::clone(&store), ReplayConfig::default());
+        for (cursor, expected) in [
+            (3., Some(3)),
+            (2., Some(1)),
+            (0., None),
+            (5., Some(3)),
+            (6., None),
+        ] {
+            let frame = build_frame(&store, &playback, &playback.seek(cursor).unwrap(), 0.5);
+            let aircraft = &frame.aircraft[0];
+            assert_eq!(aircraft.state.position.as_ref().unwrap().x, 40000.0001);
+            let samples = &aircraft.telemetry;
+            assert_eq!(samples.len(), 2);
+            assert_eq!(
+                samples[0].latest.as_ref().map(|f| f.frame.sequence),
+                expected
+            );
+            assert_eq!(samples[1].schema.stream_id, "right");
+            assert!(samples[1].latest.is_none());
+        }
     }
 
     #[test]

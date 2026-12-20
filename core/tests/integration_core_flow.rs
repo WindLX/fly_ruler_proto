@@ -339,6 +339,15 @@ async fn aircraft_lifecycle_client_waits_for_handshake_and_streams_state() {
     .await
     .unwrap();
     let aircraft_id = client.aircraft_uuid().replace('-', "");
+    // No yield between connect and the first control input. The spawn must
+    // already have a source timestamp, even on a single-threaded executor.
+    let first_input = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    client
+        .create_event("flyruler.control.gear_up".into(), Some(first_input))
+        .unwrap();
     client.update_state(state(42.0), None).unwrap();
 
     tokio::time::timeout(std::time::Duration::from_secs(1), async {
@@ -354,6 +363,19 @@ async fn aircraft_lifecycle_client_waits_for_handshake_and_streams_state() {
     })
     .await
     .unwrap();
+
+    let events = store
+        .get_events_range(&aircraft_id, 0.0, first_input)
+        .unwrap();
+    assert_eq!(events.len(), 2, "spawn and gear input must both be visible");
+    assert!(matches!(
+        events[0].event,
+        fly_ruler_proto_core::Event::Spawn(_)
+    ));
+    assert!(matches!(
+        events[1].event,
+        fly_ruler_proto_core::Event::Custom(_)
+    ));
 
     client.close().await.unwrap();
     runtime.stop_server().await;

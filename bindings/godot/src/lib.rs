@@ -1,5 +1,6 @@
 mod aircraft_profile;
 mod model;
+mod telemetry;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
@@ -522,6 +523,8 @@ struct FlyRulerAircraftSnapshot {
     #[var]
     toml_config: GString,
     #[var]
+    telemetry: Array<VarDictionary>,
+    #[var]
     source_timestamp_secs: f64,
     #[var]
     spawned: bool,
@@ -533,6 +536,9 @@ struct FlyRulerAircraftSnapshot {
     gear_down: bool,
     #[var]
     position_ned_m: Vector3,
+    // Preserve source precision until the renderer subtracts its local origin.
+    #[var]
+    position_ned_f64: PackedFloat64Array,
     #[var]
     velocity_frd_mps: Vector3,
     #[var]
@@ -1396,12 +1402,17 @@ fn aircraft_to_godot(data: AircraftSnapshotData) -> Gd<FlyRulerAircraftSnapshot>
             aircraft_id: GString::from(data.aircraft_id.as_str()),
             name: GString::from(data.name.as_str()),
             toml_config: GString::from(data.toml_config.as_str()),
+            telemetry: telemetry::signals(data.telemetry),
             source_timestamp_secs: data.source_timestamp_secs,
             spawned: true,
             stale: data.stale,
             has_gear_down: data.gear_down.is_some(),
             gear_down: data.gear_down.unwrap_or(true),
             position_ned_m: vector(state.position.as_ref()),
+            position_ned_f64: state.position.as_ref().map_or_else(
+                || PackedFloat64Array::from(&[0.0; 3][..]),
+                |v| PackedFloat64Array::from(&[v.x, v.y, v.z][..]),
+            ),
             velocity_frd_mps: vector(state.velocity.as_ref()),
             attitude_wxyz: quaternion(state.attitude.as_ref()),
             attitude_euler_rad: attitude_euler(state.attitude.as_ref()),

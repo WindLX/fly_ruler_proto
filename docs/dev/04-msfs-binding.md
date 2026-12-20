@@ -24,7 +24,7 @@
 
 反向展开由 `frame_control_values()`（`bindings/msfs/src/lib.rs:576`）完成，它把一帧摊平成一串 `(Surface, f64)`，交给 SimConnect 逐通道写入。
 
-机型选择在 `select_aircraft_at()`（`bindings/msfs/src/lib.rs:162`），起落架这类离散事件由 `GearEventTracker`（`bindings/msfs/src/lib.rs:198`）做边沿检测，避免把持续状态误报成事件。
+机型选择在 `select_aircraft_at()`（`bindings/msfs/src/lib.rs:162`），起落架这类离散事件由 `GearEventTracker`（`bindings/msfs/src/lib.rs:198`）做边沿检测，避免把持续状态误报成事件。跳转、切机或重连时仅恢复当前生命周期内最近的 `flyruler.control.gear_up` 或 `flyruler.control.gear_down`，不会从上一次生成的同名 ID 继承命令（`bindings/msfs/src/lib.rs:279-313`）。
 
 ## 平滑与实时缓冲
 

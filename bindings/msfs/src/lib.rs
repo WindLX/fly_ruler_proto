@@ -285,6 +285,7 @@ fn latest_gear_command(
         .get_events_range(&aircraft_id.to_owned(), f64::NEG_INFINITY, cursor_secs)?
         .into_iter()
         .rev()
+        .take_while(|entry| !matches!(entry.event, Event::Spawn(_) | Event::Despawn(_)))
         .find_map(|entry| gear_command_from_event(&entry.event))
 }
 
@@ -888,6 +889,27 @@ mod tests {
             Some("second")
         );
         assert_eq!(select_aircraft_at(&store, Some("first"), 5.0), None);
+    }
+
+    #[test]
+    fn seek_does_not_restore_commands_from_a_previous_spawn() {
+        let store = TimeSeriesStore::new();
+        spawn(&store, "a", 1.0);
+        store.append_event(
+            "a".to_owned(),
+            2.0,
+            Event::Custom(events::GEAR_UP.to_owned()),
+        );
+        store.append_event(
+            "a".to_owned(),
+            3.0,
+            Event::Despawn(pb::DespawnInfo::default()),
+        );
+        spawn(&store, "a", 4.0);
+        let mut tracker = GearEventTracker::default();
+        assert!(tracker
+            .commands_to_apply(&store, "a", PlaybackMode::ReplayPaused, 4.0, 1)
+            .is_empty());
     }
 
     #[test]

@@ -58,6 +58,8 @@ with FlyRulerClient("127.0.0.1:18002", "MSFSDemo", initial_state=frame(0.0)) as 
 
 `FlyRulerClient(address, aircraft_name, initial_state=None, toml_config="", heartbeat_interval_secs=1.0, telemetry_schemas=(), spawn_timestamp=None)` 在构造时就完成连接、握手并生成一架飞机（`bindings/python/src/fly_ruler_proto_python/client.py:99-108`）。构造函数内部把 `initial_state` 为 `None` 的情况替换成默认状态副本，失败会直接抛异常，不会留下半初始化的实例（`bindings/python/src/fly_ruler_proto_python/client.py:128-137`）。
 
+省略 `spawn_timestamp` 时，核心在构造函数返回前就确定生成时刻并将 Spawn 排入发送队列。可以在连接后立即用 `client.create_event("flyruler.control.gear_up", timestamp=time.time())` 发起收轮。若改用从零开始的仿真时钟，请显式传入 `spawn_timestamp=0.0`，并让事件、状态和遥测沿用同一时钟。排队顺序不保证 UDP 到达顺序（`core/src/transport/client.rs:36-44,424-440`）。
+
 握手报文带上协议版本、`client_uuid` 和 `role: Producer`（`core/src/transport/client.rs:48-57`，其中 `:53` 是角色），客户端最多等 1 秒 ACK，超时即失败（`core/src/transport/client.rs:18`、`:276-287`）。会话建立后按 `heartbeat_interval_secs` 周期发心跳，实际间隔下限是 0.1 秒（`core/src/transport/client.rs:59-67`、`:498`）。
 
 `close()` 幂等，重复调用没有额外效果；用 `with FlyRulerClient(...) as client:` 时退出代码块会自动关闭（`bindings/python/src/fly_ruler_proto_python/client.py:225-252`）。`client_uuid` 与 `aircraft_uuid` 在连接成功后可用，前者标识这条连接，后者标识这架飞机（`bindings/python/src/fly_ruler_proto_python/client.py:139-155`）。

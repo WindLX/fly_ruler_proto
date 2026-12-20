@@ -421,20 +421,22 @@ impl AircraftClient {
         });
 
         let op_out_tx = out_tx.clone();
-        let operation_handle = tokio::spawn(async move {
-            send_outbound(
-                &op_out_tx,
-                Outbound::Send(Box::new(Client::build_spawn_message(
-                    uuid_to_pb(aircraft_uuid_for_ops),
-                    aircraft_name,
-                    toml_config,
-                    initial_state,
-                    telemetry_schemas,
-                    spawn_timestamp,
-                ))),
-                "spawn",
-            );
+        // Stamp and queue spawn before returning the client. A caller can
+        // timestamp its first control event before Tokio polls the worker.
+        send_outbound(
+            &op_out_tx,
+            Outbound::Send(Box::new(Client::build_spawn_message(
+                uuid_to_pb(aircraft_uuid_for_ops),
+                aircraft_name,
+                toml_config,
+                initial_state,
+                telemetry_schemas,
+                spawn_timestamp,
+            ))),
+            "spawn",
+        );
 
+        let operation_handle = tokio::spawn(async move {
             while let Some(op) = op_rx.recv().await {
                 match op {
                     Operation::UpdateState { state, timestamp } => {

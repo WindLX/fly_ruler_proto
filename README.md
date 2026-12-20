@@ -4,6 +4,10 @@ Protobuf/UDP protocol and data kernel for FlyRuler flight simulations.
 
 `fly_ruler_proto` 把飞行仿真器与外部消费者接到同一条协议上：仿真器按固定频率上报飞机状态与自定义事件，遥测按声明式 schema 独立成流，服务端把状态组织成时间序列供控制台查询与回放。wire schema 是唯一事实源，各语言绑定只做类型映射与生命周期封装。
 
+## 客户端与接收端
+
+Python 生产端在返回客户端前给 Spawn 定时并入队；显式时间戳保持不变。MSFS 和 Godot 在回放跳转时按当前飞机生命周期恢复起落架。Godot 还提供双精度 NED 位置、内嵌服务的自定义遥测样本与 TOML 解析。远端只读游标不携带自定义遥测。以上调整沿用现有 wire 字段，无需更改发送端消息格式。
+
 ## 能做什么
 
 - 用 protobuf 描述飞机状态、事件、遥测与协议消息，全部走 UDP 会话，含 ACK、心跳与 best-effort 语义。
