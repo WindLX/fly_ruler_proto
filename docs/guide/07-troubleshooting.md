@@ -52,7 +52,17 @@ Linux + Proton 下机型和涂装包要放进模拟器前缀里的用户数据�
 
 确认拿到的是 `x86_64-pc-windows-msvc` 目标的 exe，再通过 `protontricks-launch --appid 2537590` 一类方式在 MSFS 的 Proton 前缀里启动。
 
-protontricks 提示缺少 `winetricks` 只是警告，桥本身的运行不依赖它。
+### 找不到 appinfo.vdf 或无法自动识别 Proton
+
+如果报错以 `FileNotFoundError: .../Steam/appcache/appinfo.vdf` 结尾，检查同目录下是否已有 `appinfo/appinfo_00.vdf` 等分片。只读取旧单文件的 protontricks 无法从这些分片识别 Proton。单独出现的 `winetricks` 缺失提示不会导致这个文件错误。
+
+先在 Steam 的 MSFS 属性里确认兼容工具名称，再指定同一版本启动。以 Proton Experimental 为例，已有启动器不必重装就能试：
+
+```bash
+PROTON_VERSION="Proton Experimental" fly-ruler-msfs
+```
+
+如果这样能启动，按[安装与准备](01-install.md)重跑安装脚本，加上 `--proton-version "Proton Experimental"`。若提示 `matching Proton installation ... not be found`，检查该版本是否已安装、名称是否完全一致。启动器只在自动识别时为相关错误追加提示（`scripts/install-msfs.sh:334-359`）。
 
 ## 安装脚本装出来的桥
 

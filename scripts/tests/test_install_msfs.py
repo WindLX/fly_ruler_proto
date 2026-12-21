@@ -121,6 +121,58 @@ class SourceInstallTests(InstallerCase):
         self.assertIn(f"local-{PROTO_VERSION}", result.stdout)
         self.assert_no_download()
 
+    def install_launcher(self, *args: str) -> None:
+        _bundle(self.src)
+        _write(
+            self.shims / "protontricks-launch",
+            """#!/bin/sh
+echo "${PROTON_VERSION-unset}"
+echo "$@"
+echo "$DIAGNOSTIC" >&2
+exit "$STATUS"
+""",
+            mode=0o755,
+        )
+        self.run_installer("--source", str(self.src), *args, env={"PROTON_VERSION": "ambient"})
+
+    def launch(self, diagnostic="", status=0, **env):
+        return subprocess.run(
+            [self.home / ".local/bin/fly-ruler-msfs", "--help"],
+            env={"HOME": str(self.home), "DIAGNOSTIC": diagnostic, "STATUS": str(status), **env},
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+
+    def test_proton_default_and_runtime_override(self) -> None:
+        name = 'Proton Experimental $(echo unexpected) "test"'
+        self.install_launcher("--proton-version", name)
+        result = self.launch()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[0], name)
+        self.assertIn(f"--config {self.config} --help", result.stdout)
+        override = self.launch(PROTON_VERSION="Proton 11.0")
+        self.assertEqual(override.stdout.splitlines()[0], "Proton 11.0")
+
+    def test_auto_detection_hint_preserves_diagnostics_and_status(self) -> None:
+        self.install_launcher()
+        for error in (
+            "FileNotFoundError: [Errno 2] No such file or directory: '/Steam/appcache/appinfo.vdf'",
+            "protontricks (ERROR): Active Proton installation could not be found automatically.",
+        ):
+            result = self.launch(error, 17)
+            self.assertEqual(result.returncode, 17)
+            self.assertEqual(result.stdout.splitlines()[0], "unset")
+            self.assertIn(error, result.stderr)
+            self.assertIn('PROTON_VERSION="Proton Experimental" fly-ruler-msfs', result.stderr)
+            self.assertIn("--proton-version", result.stderr)
+            explicit = self.launch(error, 17, PROTON_VERSION="Proton 11.0")
+            self.assertEqual(explicit.stderr, error + "\n")
+        for message, code in (("winetricks missing", 0), ("SimConnect failed", 2)):
+            result = self.launch(message, code)
+            self.assertEqual(result.returncode, code)
+            self.assertEqual(result.stderr, message + "\n")
+
     def test_no_build_fails_when_bundle_is_missing(self) -> None:
         result = self.run_installer("--source", str(self.src), "--no-build", expect=None)
         self.assertNotEqual(result.returncode, 0)
@@ -153,6 +205,9 @@ class SourceInstallTests(InstallerCase):
         empty.mkdir()
         cases = (
             (("--version", "v0.4.0", "--source", str(self.src)), "不能同时使用"),
+            (("--proton-version",), "--proton-version"),
+            (("--proton-version", " "), "--proton-version"),
+            (("--proton-version", "--dry-run"), "--proton-version"),
             (("--no-build",), "只能与 --source"),
             (("--source", str(empty)), "package_msfs_bundle.sh"),
             (("--source", str(self.root / "missing")), "源码目录不存在"),

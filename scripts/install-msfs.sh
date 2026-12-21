@@ -43,6 +43,7 @@ SOURCE_ROOT=""
 SOURCE_BUNDLE=""
 NO_BUILD=false
 APPID="$DEFAULT_APPID"
+DEFAULT_PROTON=""
 WITH_SERVICE=false
 DO_UNINSTALL=false
 PURGE=false
@@ -63,6 +64,7 @@ usage() {
   --no-build         配合 --source：不执行构建，产物缺失就直接报错
   --prefix <目录>    程序安装目录（默认 ~/.local/share/fly-ruler-msfs）
   --appid <id>       MSFS 的 Steam AppID（默认 2537590）
+  --proton-version <名称>  指定 Proton（如 "Proton Experimental"），默认自动识别；启动时 PROTON_VERSION 优先
   --with-service     额外写一个 systemd user unit（不 enable、不启动）
   --skip-checks      跳过环境检查（protontricks / MSFS / 端口占用等）
   --strict           把警告当作错误
@@ -120,6 +122,11 @@ parse_args() {
     --appid)
       [ $# -ge 2 ] || die "--appid 需要一个参数"
       APPID="$2"
+      shift 2
+      ;;
+    --proton-version)
+      [[ ${2:-} =~ [^[:space:]] && $2 != -* ]] || die '--proton-version 需要版本名称，例如 "Proton Experimental"'
+      DEFAULT_PROTON="$2"
       shift 2
       ;;
     --with-service)
@@ -262,6 +269,7 @@ confirm_plan() {
   local tag="$1"
   info "将安装 FlyRuler MSFS 桥接 $tag 到 $PREFIX"
   note "命令：$LAUNCHER"
+  note "Proton：${DEFAULT_PROTON:-自动识别}"
   note "配置：$CONFIG_FILE（已存在则保留）"
   note "工作目录：$STATE_DIR"
   $WITH_SERVICE && note "systemd user unit：$UNIT_FILE（只写文件，不 enable、不启动）"
@@ -316,9 +324,39 @@ if ! command -v "\$protontricks" >/dev/null 2>&1; then
   exit 1
 fi
 
-mkdir -p "\$state"
-cd "\$state"
-exec "\$protontricks" --appid "\$appid" "\$exe" --config "\$config" "\$@"
+EOF
+  printf 'default_proton=%q\n' "$DEFAULT_PROTON"
+  cat <<'EOF'
+if [[ -z ${PROTON_VERSION:-} && -n $default_proton ]]; then
+  export PROTON_VERSION="$default_proton"
+fi
+
+# 只在自动识别时报一次提示；保留 exec 的退出码和信号处理。
+proton_diagnostics() {
+  local line
+  while IFS= read -r line || [[ -n $line ]]; do
+    printf '%s\n' "$line"
+    case "$line" in
+      *FileNotFoundError:*appinfo.vdf* | *"Invalid file magic number."*appinfo.vdf* | \
+      *"Active Proton installation could not be found automatically"* | \
+      *"Proton installation could not be found!"* | *"Could not find configured Proton installation!"*)
+        printf '%s\n' \
+          'protontricks 无法自动识别 Proton。请用 MSFS 在 Steam 中实际使用的版本名称重试，例如：' \
+          '  PROTON_VERSION="Proton Experimental" fly-ruler-msfs' \
+          '要设为默认值，重跑安装脚本时加 --proton-version "Proton Experimental"。'
+        cat
+        return
+        ;;
+    esac
+  done
+}
+
+mkdir -p "$state"
+cd "$state"
+if [[ -z ${PROTON_VERSION:-} ]]; then
+  exec 2> >(proton_diagnostics >&2)
+fi
+exec "$protontricks" --appid "$appid" "$exe" --config "$config" "$@"
 EOF
 }
 
